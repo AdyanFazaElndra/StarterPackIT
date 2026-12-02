@@ -7,13 +7,46 @@ CHROOT="$WORKDIR/chroot"
 IMAGE="$WORKDIR/image"
 
 apt-get update
-apt-get install -y debootstrap squashfs-tools xorriso \
+apt-get install -y curl debootstrap squashfs-tools xorriso \
   grub-pc-bin grub-efi-amd64-bin mtools dosfstools
 
-mkdir -p "$CHROOT" "$IMAGE/casper" "$IMAGE/boot/grub" "$IMAGE/.disk"
+mkdir -p "$WORKDIR" "$CHROOT" "$IMAGE/casper" "$IMAGE/boot/grub" "$IMAGE/.disk"
+
+HOST_PT_DEB="$WORKDIR/packettracer.deb"
+UA_STR="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+
+fetch_pt_deb() {
+  local url="$1"
+  echo "Mencoba mengunduh Cisco Packet Tracer: $url"
+  rm -f "$HOST_PT_DEB"
+  if curl -fL --retry 4 --retry-delay 5 --connect-timeout 30 -A "$UA_STR" "$url" -o "$HOST_PT_DEB"; then
+    if dpkg-deb -I "$HOST_PT_DEB" >/dev/null 2>&1; then
+      echo "Berhasil mengunduh dan memvalidasi paket Cisco Packet Tracer."
+      return 0
+    fi
+  fi
+  rm -f "$HOST_PT_DEB"
+  return 1
+}
+
+LOCAL_PT_DEB=$(ls -1 *Packet*Tracer*.deb *packettracer*.deb 2>/dev/null | head -n 1 || true)
+if [ -n "$LOCAL_PT_DEB" ] && [ -f "$LOCAL_PT_DEB" ] && dpkg-deb -I "$LOCAL_PT_DEB" >/dev/null 2>&1; then
+  cp "$LOCAL_PT_DEB" "$HOST_PT_DEB"
+elif [ -n "${PACKET_TRACER_URL:-}" ]; then
+  fetch_pt_deb "$PACKET_TRACER_URL"
+else
+  fetch_pt_deb "https://archive.org/download/packettracer900/CiscoPacketTracer_900_Ubuntu_64bit.deb" || \
+  fetch_pt_deb "https://archive.org/download/cpt822/CiscoPacketTracer822_amd64_signed.deb" || \
+  fetch_pt_deb "https://archive.org/download/cisco-packet-tracer-822-amd-64-signed_202405/CiscoPacketTracer822_amd64_signed.deb" || {
+    echo "GAGAL: Semua mirror Cisco Packet Tracer gagal diunduh. Isi input packet_tracer_url di GitHub Actions jika diperlukan."
+    exit 1
+  }
+fi
+
 debootstrap --arch=amd64 --variant=minbase noble "$CHROOT" http://archive.ubuntu.com/ubuntu/
 
 tr -d '\r' < packages.txt > "$CHROOT/tmp/packages.txt"
+mv "$HOST_PT_DEB" "$CHROOT/tmp/packettracer.deb"
 
 mkdir -p "$CHROOT/usr/share/backgrounds"
 for wp in wallpaper.jpg wallpaper.png wallpaper.jpg.png; do
@@ -23,14 +56,6 @@ for wp in wallpaper.jpg wallpaper.png wallpaper.jpg.png; do
     break
   fi
 done
-
-LOCAL_PT_DEB=$(ls -1 *Packet*Tracer*.deb *packettracer*.deb 2>/dev/null | head -n 1 || true)
-if [ -n "$LOCAL_PT_DEB" ] && [ -f "$LOCAL_PT_DEB" ]; then
-  cp "$LOCAL_PT_DEB" "$CHROOT/tmp/local-pt.deb"
-fi
-if [ -n "${PACKET_TRACER_URL:-}" ]; then
-  printf '%s' "$PACKET_TRACER_URL" > "$CHROOT/tmp/pt_url.txt"
-fi
 
 rm -f "$CHROOT/etc/resolv.conf"
 echo "nameserver 8.8.8.8" > "$CHROOT/etc/resolv.conf"
@@ -163,62 +188,45 @@ curl -fL --retry 3 "https://dn3.freedownloadmanager.org/6/latest/freedownloadman
 apt-get install -y /tmp/fdm.deb
 rm -f /tmp/fdm.deb
 
-PT_DEB="/tmp/packettracer.deb"
-PT_CUSTOM_URL="$(cat /tmp/pt_url.txt 2>/dev/null || true)"
-if [ -f /tmp/local-pt.deb ]; then
-  echo "Menggunakan installer Cisco Packet Tracer lokal..."
-  mv /tmp/local-pt.deb "$PT_DEB"
-elif [ -n "$PT_CUSTOM_URL" ]; then
-  echo "Mengunduh Cisco Packet Tracer dari URL kustom..."
-  curl -fL --retry 3 --connect-timeout 30 "$PT_CUSTOM_URL" -o "$PT_DEB"
-else
-  echo "Mengunduh Cisco Packet Tracer 8.2.2..."
-  curl -fL --retry 3 --connect-timeout 30 \
-    "https://archive.org/download/cpt822/CiscoPacketTracer822_amd64_signed.deb" -o "$PT_DEB" || \
-  curl -fL --retry 3 --connect-timeout 30 \
-    "https://archive.org/download/cisco-packet-tracer-822-amd-64-signed_202405/CiscoPacketTracer822_amd64_signed.deb" -o "$PT_DEB"
+mkdir -p /opt/pt /usr/share/desktop-directories /usr/share/applications /usr/share/mime/packages
+dpkg-deb -x /tmp/packettracer.deb /
+rm -f /tmp/packettracer.deb
+
+if [ -f /opt/pt/packettracer.AppImage ] && [ ! -f /opt/pt/bin/PacketTracer ]; then
+  chmod +x /opt/pt/packettracer.AppImage
+  (cd /opt/pt && ./packettracer.AppImage --appimage-extract >/dev/null 2>&1 || true)
+  if [ -x /opt/pt/squashfs-root/AppRun ]; then
+    chmod -R a+rX /opt/pt/squashfs-root
+    rm -f /opt/pt/packettracer.AppImage
+  fi
 fi
 
-echo "PacketTracer_822_amd64 PacketTracer_822_amd64/accept-eula boolean true" | debconf-set-selections
-echo "PacketTracer_822_amd64 PacketTracer_822_amd64/show-eula seen true" | debconf-set-selections
-
-mkdir -p /usr/share/desktop-directories /usr/share/applications /usr/share/mime/packages /tmp/pt-extract
-dpkg-deb -R "$PT_DEB" /tmp/pt-extract
-rm -f "$PT_DEB"
-
-sed -i 's/libgl1-mesa-glx/libgl1, libglx-mesa0/g' /tmp/pt-extract/DEBIAN/control
-sed -i 's/libxcb-xinerama0-dev/libxcb-xinerama0/g' /tmp/pt-extract/DEBIAN/control
-
-cat << 'PREINST_EOF' > /tmp/pt-extract/DEBIAN/preinst
-#!/bin/sh
-exit 0
-PREINST_EOF
-chmod 755 /tmp/pt-extract/DEBIAN/preinst
-
-if [ -f /tmp/pt-extract/DEBIAN/postinst ]; then
-  sed -i 's/^set -e$/set +e/' /tmp/pt-extract/DEBIAN/postinst || true
-fi
-
-dpkg-deb -Znone -b /tmp/pt-extract /tmp/pt-fixed.deb
-rm -rf /tmp/pt-extract
-apt-get install -y /tmp/pt-fixed.deb
-rm -f /tmp/pt-fixed.deb
-
-chmod +x /opt/pt/bin/PacketTracer /opt/pt/packettracer 2>/dev/null || true
+chmod -R a+rX /opt/pt
+chmod +x /opt/pt/bin/PacketTracer /opt/pt/packettracer /opt/pt/squashfs-root/AppRun 2>/dev/null || true
 
 cat << 'PT_WRAP' > /usr/local/bin/packettracer
 #!/bin/bash
 export PT8HOME=/opt/pt
-export LD_LIBRARY_PATH="/opt/pt/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export QT_AUTO_SCREEN_SCALE_FACTOR=1
 export QTWEBENGINE_DISABLE_SANDBOX=1
 export QTWEBENGINE_CHROMIUM_FLAGS="--no-sandbox"
-cd /opt/pt/bin || exit 1
-exec ./PacketTracer --no-sandbox "$@" >/dev/null 2>&1
+if [ -x /opt/pt/bin/PacketTracer ]; then
+  export LD_LIBRARY_PATH="/opt/pt/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  cd /opt/pt/bin || exit 1
+  exec ./PacketTracer --no-sandbox "$@" >/dev/null 2>&1
+elif [ -x /opt/pt/squashfs-root/AppRun ]; then
+  cd /opt/pt/squashfs-root || exit 1
+  exec ./AppRun --no-sandbox "$@" >/dev/null 2>&1
+elif [ -x /opt/pt/packettracer.AppImage ]; then
+  exec /opt/pt/packettracer.AppImage --appimage-extract-and-run --no-sandbox "$@" >/dev/null 2>&1
+else
+  echo "Cisco Packet Tracer executable tidak ditemukan di /opt/pt" >&2
+  exit 1
+fi
 PT_WRAP
 chmod 755 /usr/local/bin/packettracer
 
-PT_ICON=$(find /opt/pt/art -iname 'app.png' -o -iname '*app*.png' 2>/dev/null | head -n 1 || true)
+PT_ICON=$(find /opt/pt -iname 'app.png' -o -iname '*packet*tracer*.png' -o -iname 'cisco-pt*.png' 2>/dev/null | head -n 1 || true)
 if [ -n "$PT_ICON" ]; then
   mkdir -p /usr/share/pixmaps
   cp "$PT_ICON" /usr/share/pixmaps/cisco-pt.png
@@ -800,7 +808,7 @@ id -nG guest | grep -qw "nopasswdlogin"
 for cmd in xfce4-session plank firefox code packettracer gcc g++ python3 java git mariadb sqlite3 wireshark nmap libreoffice; do
   command -v "$cmd" >/dev/null || { echo "GAGAL: $cmd tidak ditemukan!"; exit 1; }
 done
-test -x /opt/pt/bin/PacketTracer || { echo "GAGAL: Binary Cisco Packet Tracer (/opt/pt/bin/PacketTracer) tidak ditemukan!"; exit 1; }
+test -x /opt/pt/bin/PacketTracer || test -x /opt/pt/squashfs-root/AppRun || test -x /opt/pt/packettracer.AppImage || { echo "GAGAL: Binary Cisco Packet Tracer di /opt/pt tidak ditemukan!"; ls -la /opt/pt 2>/dev/null || true; exit 1; }
 test -x /opt/freedownloadmanager/fdm || dpkg -s freedownloadmanager >/dev/null 2>&1 || { echo "GAGAL: FDM tidak ditemukan!"; exit 1; }
 echo "=== Semua verifikasi BERHASIL ==="
 
