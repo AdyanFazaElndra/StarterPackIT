@@ -1,17 +1,35 @@
-# Desktop ringan XFCE, tampilan, driver grafis, jaringan, audio, dan utilitas dasar
+# Desktop ringan XFCE & komponen tampilan modern  macOS
 xorg
 xfce4
 xfce4-goodies
+xfce4-whiskermenu-plugin
+xfce4-appfinder
+plank
+dconf-cli
+libglib2.0-bin
 lightdm
 lightdm-gtk-greeter
+accountsservice
 dbus-x11
 policykit-1-gnome
 gvfs
 gvfs-backends
+papirus-icon-theme
 elementary-xfce-icon-theme
 greybird-gtk-theme
+gnome-themes-extra
+gtk2-engines-murrine
+gtk2-engines-pixbuf
+sassc
+libglib2.0-dev-bin
+libxml2-utils
+fonts-inter
+fonts-jetbrains-mono
 fonts-dejavu
 fonts-liberation
+fonts-noto-color-emoji
+
+# Jaringan, Audio, dan Utilitas Sistem Dasar
 network-manager
 network-manager-gnome
 systemd-resolved
@@ -26,6 +44,30 @@ linux-firmware
 sudo
 locales
 xdg-utils
+rsync
+unzip
+apparmor
+
+# Dependensi Runtime VS Code & Cisco Packet Tracer (Ubuntu 24.04 Noble)
+dialog
+libsecret-1-0
+libgbm1
+libnss3
+libasound2t64
+libgl1
+libglx-mesa0
+libopengl0
+libxcb-xinerama0
+libxcb-icccm4
+libxcb-image0
+libxcb-keysyms1
+libxcb-randr0
+libxcb-render-util0
+libxcb-shape0
+libxcb-xkb1
+libxkbcommon-x11-0
+libxslt1.1
+libdouble-conversion3
 
 # Programming (Java/JDK, Python, GCC/G++, Git)
 default-jdk
@@ -41,12 +83,14 @@ mariadb-server
 mariadb-client
 sqlite3
 
-# Networking (Wireshark, Nmap, curl, wget, net-tools)
+# Networking (Wireshark, Nmap, curl, wget, net-tools, ping, traceroute)
 wireshark
 nmap
 curl
 wget
 net-tools
+iputils-ping
+traceroute
 
 # Linux & Sistem Operasi (htop, strace, lsof, sysstat)
 htop
