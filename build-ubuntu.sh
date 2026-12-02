@@ -3,52 +3,77 @@ set -e
 
 export DEBIAN_FRONTEND=noninteractive
 WORKDIR="$(pwd)/work"
+DL_DIR="$WORKDIR/downloads"
 CHROOT="$WORKDIR/chroot"
 IMAGE="$WORKDIR/image"
 
+echo "=== [1/9] Menyiapkan peralatan perakit ISO di server ==="
 apt-get update
-apt-get install -y curl debootstrap squashfs-tools xorriso \
+apt-get install -y curl git ca-certificates debootstrap squashfs-tools xorriso \
   grub-pc-bin grub-efi-amd64-bin mtools dosfstools
 
-mkdir -p "$WORKDIR" "$CHROOT" "$IMAGE/casper" "$IMAGE/boot/grub" "$IMAGE/.disk"
+rm -rf "$WORKDIR"
+mkdir -p "$DL_DIR" "$CHROOT" "$IMAGE/casper" "$IMAGE/boot/grub" "$IMAGE/.disk"
 
-HOST_PT_DEB="$WORKDIR/packettracer.deb"
+echo "=== [2/9] Mengunduh & memvalidasi seluruh paket eksternal di host ==="
 UA_STR="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
-fetch_pt_deb() {
-  local url="$1"
-  echo "Mencoba mengunduh Cisco Packet Tracer: $url"
-  rm -f "$HOST_PT_DEB"
-  if curl -fL --retry 4 --retry-delay 5 --connect-timeout 30 -A "$UA_STR" "$url" -o "$HOST_PT_DEB"; then
-    if dpkg-deb -I "$HOST_PT_DEB" >/dev/null 2>&1; then
-      echo "Berhasil mengunduh dan memvalidasi paket Cisco Packet Tracer."
+fetch_deb() {
+  local out_file="$1"
+  local url="$2"
+  rm -f "$out_file"
+  if curl -fL --retry 4 --retry-delay 5 --connect-timeout 30 -A "$UA_STR" "$url" -o "$out_file"; then
+    if dpkg-deb -I "$out_file" >/dev/null 2>&1; then
       return 0
     fi
   fi
-  rm -f "$HOST_PT_DEB"
+  rm -f "$out_file"
   return 1
 }
 
+echo "-> Mengunduh Visual Studio Code..."
+fetch_deb "$DL_DIR/vscode.deb" "https://code.visualstudio.com/sha/download?build=stable&os=linux-deb-x64" || {
+  echo "GAGAL: Unduhan Visual Studio Code gagal."
+  exit 1
+}
+
+echo "-> Mengunduh Free Download Manager..."
+fetch_deb "$DL_DIR/fdm.deb" "https://files2.freedownloadmanager.org/6/latest/freedownloadmanager.deb" || \
+fetch_deb "$DL_DIR/fdm.deb" "https://dn3.freedownloadmanager.org/6/latest/freedownloadmanager.deb" || {
+  echo "GAGAL: Unduhan Free Download Manager gagal."
+  exit 1
+}
+
+echo "-> Menyiapkan Cisco Packet Tracer..."
 LOCAL_PT_DEB=$(ls -1 *Packet*Tracer*.deb *packettracer*.deb 2>/dev/null | head -n 1 || true)
 if [ -n "$LOCAL_PT_DEB" ] && [ -f "$LOCAL_PT_DEB" ] && dpkg-deb -I "$LOCAL_PT_DEB" >/dev/null 2>&1; then
-  cp "$LOCAL_PT_DEB" "$HOST_PT_DEB"
+  cp "$LOCAL_PT_DEB" "$DL_DIR/packettracer.deb"
 elif [ -n "${PACKET_TRACER_URL:-}" ]; then
-  fetch_pt_deb "$PACKET_TRACER_URL"
+  fetch_deb "$DL_DIR/packettracer.deb" "$PACKET_TRACER_URL" || {
+    echo "GAGAL: Unduhan Cisco Packet Tracer dari PACKET_TRACER_URL gagal."
+    exit 1
+  }
 else
-  fetch_pt_deb "https://archive.org/download/packettracer900/CiscoPacketTracer_900_Ubuntu_64bit.deb" || \
-  fetch_pt_deb "https://archive.org/download/cpt822/CiscoPacketTracer822_amd64_signed.deb" || \
-  fetch_pt_deb "https://archive.org/download/cisco-packet-tracer-822-amd-64-signed_202405/CiscoPacketTracer822_amd64_signed.deb" || {
-    echo "GAGAL: Semua mirror Cisco Packet Tracer gagal diunduh. Isi input packet_tracer_url di GitHub Actions jika diperlukan."
+  fetch_deb "$DL_DIR/packettracer.deb" "https://archive.org/download/packettracer900/CiscoPacketTracer_900_Ubuntu_64bit.deb" || \
+  fetch_deb "$DL_DIR/packettracer.deb" "https://archive.org/download/cpt822/CiscoPacketTracer822_amd64_signed.deb" || \
+  fetch_deb "$DL_DIR/packettracer.deb" "https://archive.org/download/cisco-packet-tracer-822-amd-64-signed_202405/CiscoPacketTracer822_amd64_signed.deb" || {
+    echo "GAGAL: Semua mirror Cisco Packet Tracer gagal diunduh."
     exit 1
   }
 fi
 
+echo "-> Mengunduh tema macOS WhiteSur (GTK, Icon, Cursor)..."
+git clone --depth=1 https://github.com/vinceliuice/WhiteSur-gtk-theme.git "$DL_DIR/WhiteSur-gtk-theme" || true
+git clone --depth=1 https://github.com/vinceliuice/WhiteSur-icon-theme.git "$DL_DIR/WhiteSur-icon-theme" || true
+git clone --depth=1 https://github.com/vinceliuice/WhiteSur-cursors.git "$DL_DIR/WhiteSur-cursors" || true
+
+echo "=== [3/9] Mengunduh sistem dasar Ubuntu 24.04 LTS (debootstrap) ==="
 debootstrap --arch=amd64 --variant=minbase noble "$CHROOT" http://archive.ubuntu.com/ubuntu/
 
+mkdir -p "$CHROOT/tmp/downloads" "$CHROOT/usr/share/backgrounds"
 tr -d '\r' < packages.txt > "$CHROOT/tmp/packages.txt"
-mv "$HOST_PT_DEB" "$CHROOT/tmp/packettracer.deb"
+mv "$DL_DIR"/* "$CHROOT/tmp/downloads/"
 
-mkdir -p "$CHROOT/usr/share/backgrounds"
 for wp in wallpaper.jpg wallpaper.png wallpaper.jpg.png; do
   if [ -f "$wp" ]; then
     cp "$wp" "$CHROOT/usr/share/backgrounds/ti-lite-wallpaper.jpg"
@@ -58,7 +83,7 @@ for wp in wallpaper.jpg wallpaper.png wallpaper.jpg.png; do
 done
 
 rm -f "$CHROOT/etc/resolv.conf"
-echo "nameserver 8.8.8.8" > "$CHROOT/etc/resolv.conf"
+printf "nameserver 8.8.8.8\nnameserver 1.1.1.1\n" > "$CHROOT/etc/resolv.conf"
 
 cat << 'EOF' > "$CHROOT/etc/apt/sources.list"
 deb http://archive.ubuntu.com/ubuntu/ noble main restricted universe multiverse
@@ -76,10 +101,29 @@ cleanup() {
 }
 trap cleanup EXIT
 
-chroot "$CHROOT" /bin/bash -e << 'CHROOT_EOF'
-export DEBIAN_FRONTEND=noninteractive
-export HOME=/root
-export LC_ALL=C
+echo "=== [4/9] Masuk ke chroot dengan environment bersih ==="
+chroot "$CHROOT" /usr/bin/env -i \
+  HOME=/root \
+  USER=root \
+  LOGNAME=root \
+  TERM=xterm \
+  PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+  DEBIAN_FRONTEND=noninteractive \
+  LC_ALL=C \
+  /bin/bash -e << 'CHROOT_EOF'
+
+fix_dns() {
+  rm -f /etc/resolv.conf
+  printf "nameserver 8.8.8.8\nnameserver 1.1.1.1\n" > /etc/resolv.conf
+}
+
+cat << 'POLRC_EOF' > /usr/sbin/policy-rc.d
+#!/bin/sh
+exit 101
+POLRC_EOF
+chmod 755 /usr/sbin/policy-rc.d
+
+fix_dns
 
 echo "ti-lite-ubuntu" > /etc/hostname
 cat << 'HOSTS_EOF' > /etc/hosts
@@ -87,9 +131,12 @@ cat << 'HOSTS_EOF' > /etc/hosts
 127.0.1.1 ti-lite-ubuntu
 HOSTS_EOF
 
+echo "=== [Chroot 1/6] Instalasi kernel, systemd, casper & Firefox .deb ==="
 apt-get update
 apt-get install -y ca-certificates gnupg curl debconf-utils \
   software-properties-common linux-generic casper systemd-sysv netplan.io
+
+fix_dns
 
 echo "wireshark-common wireshark-common/install-setuid boolean true" | debconf-set-selections
 echo "lightdm shared/default-x-display-manager select lightdm" | debconf-set-selections
@@ -104,7 +151,10 @@ PIN_EOF
 apt-get update
 apt-get install -y firefox
 
+echo "=== [Chroot 2/6] Instalasi seluruh daftar paket sistem (packages.txt) ==="
 grep -vE '^\s*(#|$)' /tmp/packages.txt | xargs apt-get install -y
+
+fix_dns
 
 apt-get purge -y unity-greeter light-locker xfce4-screensaver 2>/dev/null || true
 
@@ -112,15 +162,14 @@ sed -i 's/^# *en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen
 locale-gen
 update-locale LANG=en_US.UTF-8
 
+echo "=== [Chroot 3/6] Instalasi & konfigurasi VS Code, FDM, dan Cisco Packet Tracer ==="
 mkdir -p /etc/sysctl.d /etc/apparmor.d
 cat << 'SYSCTL_EOF' > /etc/sysctl.d/99-ti-lite-userns.conf
 kernel.apparmor_restrict_unprivileged_userns = 0
 SYSCTL_EOF
 
-curl -fL --retry 3 "https://code.visualstudio.com/sha/download?build=stable&os=linux-deb-x64" -o /tmp/vscode.deb
-apt-get install -y /tmp/vscode.deb
-rm -f /tmp/vscode.deb
-
+apt-get install -y /tmp/downloads/vscode.deb
+rm -f /tmp/downloads/vscode.deb
 chmod 4755 /usr/share/code/chrome-sandbox 2>/dev/null || true
 
 cat << 'AA_EOF' > /etc/apparmor.d/code
@@ -147,6 +196,7 @@ if [ -f /usr/share/applications/code.desktop ]; then
   sed -i 's|/usr/share/code/code|/usr/local/bin/code|g' /usr/share/applications/code.desktop
 fi
 
+fix_dns
 mkdir -p /etc/skel/.vscode/extensions
 /usr/share/code/bin/code --no-sandbox --user-data-dir /tmp/vscode-setup \
   --extensions-dir /etc/skel/.vscode/extensions \
@@ -183,14 +233,12 @@ cat << 'VSC_SET_EOF' > /etc/skel/.config/Code/User/settings.json
 }
 VSC_SET_EOF
 
-curl -fL --retry 3 "https://files2.freedownloadmanager.org/6/latest/freedownloadmanager.deb" -o /tmp/fdm.deb || \
-curl -fL --retry 3 "https://dn3.freedownloadmanager.org/6/latest/freedownloadmanager.deb" -o /tmp/fdm.deb
-apt-get install -y /tmp/fdm.deb
-rm -f /tmp/fdm.deb
+apt-get install -y /tmp/downloads/fdm.deb
+rm -f /tmp/downloads/fdm.deb
 
 mkdir -p /opt/pt /usr/share/desktop-directories /usr/share/applications /usr/share/mime/packages
-dpkg-deb -x /tmp/packettracer.deb /
-rm -f /tmp/packettracer.deb
+dpkg-deb -x /tmp/downloads/packettracer.deb /
+rm -f /tmp/downloads/packettracer.deb
 
 if [ -f /opt/pt/packettracer.AppImage ] && [ ! -f /opt/pt/bin/PacketTracer ]; then
   chmod +x /opt/pt/packettracer.AppImage
@@ -246,25 +294,32 @@ MimeType=application/x-pkt;application/x-pka;application/x-pkz;
 PT_DESK
 chmod 644 /usr/share/applications/cisco-pt.desktop
 
-git clone --depth=1 https://github.com/vinceliuice/WhiteSur-gtk-theme.git /tmp/WhiteSur-gtk-theme
-(cd /tmp/WhiteSur-gtk-theme && ./install.sh -d /usr/share/themes -c Dark -c Light)
-rm -rf /tmp/WhiteSur-gtk-theme
+echo "=== [Chroot 4/6] Menerapkan tema modern ala macOS (WhiteSur, Top Bar, Plank Dock) ==="
+mkdir -p /usr/share/themes /usr/share/icons
 
-git clone --depth=1 https://github.com/vinceliuice/WhiteSur-icon-theme.git /tmp/WhiteSur-icon-theme
-(cd /tmp/WhiteSur-icon-theme && ./install.sh -d /usr/share/icons)
-rm -rf /tmp/WhiteSur-icon-theme
-
-git clone --depth=1 https://github.com/vinceliuice/WhiteSur-cursors.git /tmp/WhiteSur-cursors
-mkdir -p /usr/share/icons
-if [ -d /tmp/WhiteSur-cursors/dist ]; then
-  cp -r /tmp/WhiteSur-cursors/dist /usr/share/icons/WhiteSur-cursors
-else
-  (cd /tmp/WhiteSur-cursors && ./install.sh)
-  if [ -d /root/.local/share/icons/WhiteSur-cursors ]; then
-    mv /root/.local/share/icons/WhiteSur-cursors /usr/share/icons/
-  fi
+if [ -d /tmp/downloads/WhiteSur-gtk-theme ]; then
+  (cd /tmp/downloads/WhiteSur-gtk-theme && ./install.sh -d /usr/share/themes -c Dark -c Light) || echo "Info: menggunakan tema fallback GTK"
+  rm -rf /tmp/downloads/WhiteSur-gtk-theme
 fi
-rm -rf /tmp/WhiteSur-cursors
+
+if [ -d /tmp/downloads/WhiteSur-icon-theme ]; then
+  (cd /tmp/downloads/WhiteSur-icon-theme && ./install.sh -d /usr/share/icons) || echo "Info: menggunakan ikon fallback"
+  rm -rf /tmp/downloads/WhiteSur-icon-theme
+fi
+
+if [ -d /tmp/downloads/WhiteSur-cursors ]; then
+  if [ -d /tmp/downloads/WhiteSur-cursors/dist ]; then
+    cp -r /tmp/downloads/WhiteSur-cursors/dist /usr/share/icons/WhiteSur-cursors
+  else
+    (cd /tmp/downloads/WhiteSur-cursors && ./install.sh) || true
+    if [ -d /root/.local/share/icons/WhiteSur-cursors ]; then
+      mv /root/.local/share/icons/WhiteSur-cursors /usr/share/icons/
+    fi
+  fi
+  rm -rf /tmp/downloads/WhiteSur-cursors
+fi
+
+chmod -R a+rX /usr/share/themes /usr/share/icons 2>/dev/null || true
 
 if [ -d /usr/share/themes/WhiteSur-Dark ]; then
   GTK_THEME_NAME="WhiteSur-Dark"
@@ -618,20 +673,22 @@ cat << 'DOC_EOF' > /etc/skel/Desktop/BACA_DULU.txt
    - Pindah akun (Switch User / Log Out)   : Klik menu di pojok kanan atas layar.
 DOC_EOF
 
-groupadd -r nopasswdlogin 2>/dev/null || true
-groupadd -f wireshark
-groupadd -f netdev
-groupadd -f plugdev
+chmod -R a+rX /etc/skel
 
-useradd -m -u 1000 -k /etc/skel -s /bin/bash -c "Administrator" admin
+echo "=== [Chroot 5/6] Membuat akun manual (admin, user, guest) & aturan hak akses ==="
+for grp in sudo adm dialout cdrom plugdev audio video netdev wireshark nopasswdlogin; do
+  groupadd -f "$grp"
+done
+
+id -u admin >/dev/null 2>&1 || useradd -m -k /etc/skel -s /bin/bash -c "Administrator" admin
 echo "admin:admin" | chpasswd
 usermod -aG sudo,adm,dialout,cdrom,plugdev,audio,video,netdev,wireshark admin
 
-useradd -m -u 1001 -k /etc/skel -s /bin/bash -c "Standard User" user
+id -u user >/dev/null 2>&1 || useradd -m -k /etc/skel -s /bin/bash -c "Standard User" user
 echo "user:user" | chpasswd
 usermod -aG plugdev,audio,video,netdev,wireshark user
 
-useradd -m -u 1002 -k /etc/skel -s /bin/bash -c "Guest Session" guest
+id -u guest >/dev/null 2>&1 || useradd -m -k /etc/skel -s /bin/bash -c "Guest Session" guest
 passwd -d guest
 usermod -aG nopasswdlogin,audio,video guest
 
@@ -772,6 +829,7 @@ RemainAfterExit=yes
 WantedBy=multi-user.target
 GUARD_SVC
 
+echo "=== [Chroot 6/6] Layanan sistem, pembersihan, verifikasi & initramfs ==="
 systemctl disable mariadb || true
 systemctl enable NetworkManager systemd-resolved lightdm zramswap ti-lite-login-guard.service 2>/dev/null || true
 
@@ -790,44 +848,61 @@ ZRAM_EOF
 
 apt-get autoremove -y
 apt-get clean
+rm -f /usr/sbin/policy-rc.d
 ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
 
 echo "=== Memeriksa konfigurasi sistem sebelum membuat ISO ==="
-test -f /usr/share/xsessions/xfce.desktop
+test -f /usr/share/xsessions/xfce.desktop || { echo "GAGAL: Sesi xfce.desktop tidak ditemukan!"; exit 1; }
 lightdm --show-config 2>&1
-lightdm --show-config 2>&1 | grep -q "user-session=xfce"
-lightdm --show-config 2>&1 | grep -q "greeter-session=lightdm-gtk-greeter"
-! lightdm --show-config 2>&1 | grep -q "autologin-user="
+lightdm --show-config 2>&1 | grep -q "user-session=xfce" || { echo "GAGAL: user-session bukan xfce!"; exit 1; }
+lightdm --show-config 2>&1 | grep -q "greeter-session=lightdm-gtk-greeter" || { echo "GAGAL: greeter-session salah!"; exit 1; }
+if lightdm --show-config 2>&1 | grep -q "autologin-user="; then
+  echo "GAGAL: autologin-user masih aktif!"
+  exit 1
+fi
 
 id admin && id user && id guest
-id -nG admin | grep -qw "sudo"
-! id -nG user | grep -qw "sudo"
-! id -nG guest | grep -qw "sudo"
-id -nG guest | grep -qw "nopasswdlogin"
+id -nG admin | grep -qw "sudo" || { echo "GAGAL: admin belum masuk grup sudo!"; exit 1; }
+if id -nG user | grep -qw "sudo"; then
+  echo "GAGAL: user tidak boleh punya akses sudo!"
+  exit 1
+fi
+if id -nG guest | grep -qw "sudo"; then
+  echo "GAGAL: guest tidak boleh punya akses sudo!"
+  exit 1
+fi
+id -nG guest | grep -qw "nopasswdlogin" || { echo "GAGAL: guest belum masuk grup nopasswdlogin!"; exit 1; }
 
 for cmd in xfce4-session plank firefox code packettracer gcc g++ python3 java git mariadb sqlite3 wireshark nmap libreoffice; do
   command -v "$cmd" >/dev/null || { echo "GAGAL: $cmd tidak ditemukan!"; exit 1; }
 done
-test -x /opt/pt/bin/PacketTracer || test -x /opt/pt/squashfs-root/AppRun || test -x /opt/pt/packettracer.AppImage || { echo "GAGAL: Binary Cisco Packet Tracer di /opt/pt tidak ditemukan!"; ls -la /opt/pt 2>/dev/null || true; exit 1; }
+test -x /opt/pt/bin/PacketTracer || test -x /opt/pt/squashfs-root/AppRun || test -x /opt/pt/packettracer.AppImage || {
+  echo "GAGAL: Binary Cisco Packet Tracer di /opt/pt tidak ditemukan!"
+  ls -la /opt/pt 2>/dev/null || true
+  exit 1
+}
 test -x /opt/freedownloadmanager/fdm || dpkg -s freedownloadmanager >/dev/null 2>&1 || { echo "GAGAL: FDM tidak ditemukan!"; exit 1; }
 echo "=== Semua verifikasi BERHASIL ==="
 
-update-initramfs -u
+update-initramfs -u -k all
 rm -rf /tmp/* /var/lib/apt/lists/*
 CHROOT_EOF
 
 cleanup
 trap - EXIT
 
+echo "=== [5/9] Menyalin kernel & initrd ke struktur ISO ==="
 cp "$(ls -1 "$CHROOT"/boot/vmlinuz-* | sort -V | tail -n 1)" "$IMAGE/casper/vmlinuz"
 cp "$(ls -1 "$CHROOT"/boot/initrd.img-* | sort -V | tail -n 1)" "$IMAGE/casper/initrd"
 chroot "$CHROOT" dpkg-query -W --showformat='${Package} ${Version}\n' > "$IMAGE/casper/filesystem.manifest"
 printf $(du -sx --block-size=1 "$CHROOT" | cut -f1) > "$IMAGE/casper/filesystem.size"
 echo "TI-Lite-Ubuntu 24.04 LTS (macOS Edition)" > "$IMAGE/.disk/info"
 
+echo "=== [6/9] Mengompres sistem menjadi SquashFS (zstd) ==="
 mksquashfs "$CHROOT" "$IMAGE/casper/filesystem.squashfs" -comp zstd -e boot
 rm -rf "$CHROOT"
 
+echo "=== [7/9] Menulis konfigurasi menu boot GRUB ==="
 cat << 'EOF' > "$IMAGE/boot/grub/grub.cfg"
 set default="0"
 set timeout=5
@@ -844,6 +919,8 @@ menuentry "TI-Lite Ubuntu 24.04 LTS - Safe Graphics (nomodeset)" {
 }
 EOF
 
+echo "=== [8/9] Membungkus file ISO akhir ==="
 grub-mkrescue -o TI-Lite-Ubuntu-24.04-amd64.iso "$IMAGE"
 chmod 644 TI-Lite-Ubuntu-24.04-amd64.iso
 rm -rf "$WORKDIR"
+echo "=== [9/9] SELESAI: TI-Lite-Ubuntu-24.04-amd64.iso berhasil dibuat! ==="
