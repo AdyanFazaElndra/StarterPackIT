@@ -52,6 +52,7 @@ libasound2t64
 libgl1
 libglx-mesa0
 libopengl0
+libxcb-cursor0
 libxcb-xinerama0
 libxcb-icccm4
 libxcb-image0
