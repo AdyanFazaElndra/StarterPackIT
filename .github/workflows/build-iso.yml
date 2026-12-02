@@ -27,9 +27,7 @@ jobs:
         run: sed -i 's/\r$//' build-ubuntu.sh packages.txt
 
       - name: Rakit ISO Ubuntu 24.04 LTS (Modern macOS Edition)
-        env:
-          PACKET_TRACER_URL: ${{ inputs.packet_tracer_url }}
-        run: sudo -E bash build-ubuntu.sh
+        run: sudo env PACKET_TRACER_URL="${{ inputs.packet_tracer_url }}" bash build-ubuntu.sh
 
       - name: Unggah hasil file ISO
         uses: actions/upload-artifact@v4
