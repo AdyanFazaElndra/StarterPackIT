@@ -40,9 +40,12 @@ x11-xserver-utils
 linux-firmware
 sudo
 locales
+lsb-release
 xdg-utils
+xdg-user-dirs
 rsync
 unzip
+e2fsprogs
 apparmor
 dialog
 libsecret-1-0
