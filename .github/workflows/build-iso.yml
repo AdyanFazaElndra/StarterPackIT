@@ -26,8 +26,23 @@ jobs:
       - name: Normalisasi format baris skrip (LF)
         run: sed -i 's/\r$//' build-ubuntu.sh packages.txt
 
-      - name: Rakit ISO Ubuntu 24.04 LTS (Modern macOS Edition)
+      - name: Rakit ISO TI-Lite Ubuntu 24.04 LTS
         run: sudo env PACKET_TRACER_URL="${{ inputs.packet_tracer_url }}" bash build-ubuntu.sh
+
+      - name: Tampilkan ringkasan rilis & checksum SHA-256
+        run: |
+          ISO_FILE="TI-Lite-Ubuntu-24.04-amd64.iso"
+          ISO_SIZE="$(du -h "$ISO_FILE" | cut -f1)"
+          ISO_SHA="$(awk '{print $1}' "${ISO_FILE}.sha256")"
+          {
+            echo "**Laporan Rilis TI-Lite Ubuntu 24.04 LTS**"
+            echo ""
+            echo "| Parameter | Nilai |"
+            echo "| :--- | :--- |"
+            echo "| Nama Berkas | \`${ISO_FILE}\` |"
+            echo "| Ukuran Akhir | **${ISO_SIZE}** |"
+            echo "| SHA-256 | \`${ISO_SHA}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Unggah hasil file ISO
         uses: actions/upload-artifact@v4
@@ -35,3 +50,4 @@ jobs:
           name: TI-Lite-Ubuntu-ISO
           path: TI-Lite-Ubuntu-24.04-amd64.iso
           retention-days: 7
+          compression-level: 0
